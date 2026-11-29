@@ -110,7 +110,7 @@ The ones most people change:
 
 | setting | default | what it does |
 |---|---|---|
-| `q-lint.profile` | `style` | Which rules run: `general`, `style`, `styleq` or `uqf`. Overrides the repository's configuration. |
+| `q-lint.profile` | unset | Which rules run: `general`, `style`, `styleq` or `uqf`. Set, it overrides the repository's configuration; unset, that decides, and `style` applies where there is none. |
 | `q-lint.lint.run` | `onType` | Lint on every change, or `onSave`. |
 | `q-lint.lint.ignore` | `[]` | Rule codes or prefixes to hide in the editor. |
 | `q-lint.completion.enable` | `false` | Complete locals, workspace names and q's words. |
