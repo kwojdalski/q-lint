@@ -9,13 +9,14 @@ with a `SHA256SUMS`. Each archive holds the `qlinter` executable; put it on
 
 ## With cargo
 
-With Rust 1.88 or later:
+With Rust 1.88 or later (the `rust-version` in `Cargo.toml`, which CI builds
+with on every commit):
 
 ```sh
 cargo install --git https://github.com/kwojdalski/q-lint --tag v0.41.0 --locked
 ```
 
-From a checkout:
+From a checkout, which builds from the checked-in `Cargo.lock`:
 
 ```sh
 cargo install --path . --locked     # or: cargo build --release

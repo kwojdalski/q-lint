@@ -31,6 +31,9 @@ section. With the three companion examples - `syntax-error.q`,
 hide or stop the others - it covers all 143 rules available in this build;
 QF006 and QLS001 are excluded, as this binary never reports them.
 
+Multiline fixtures cover nested lambdas, split argument lists, comments,
+scalar-only tables, dictionary lengths and assignment from control statements.
+
 `tests/corpus/` and `tests/cases/` pin shapes known to be hard; their
 READMEs give the format. A new rule should also be diffed over a corpus of
 public q nobody here wrote; `CLAUDE.md` has the commands.
@@ -63,9 +66,14 @@ python3 scripts/dist.py install            # build, then install the CLI and the
 python3 scripts/dist.py install 0.40.0     # install a release
 ```
 
-`install` puts `qlinter` in `~/.local/bin` (`--bin-dir` to change it) and
+Each folder carries a `SHA256SUMS`; a release publishes one too, and
+`download` deletes and refuses a file whose sha256 differs. `install` puts `qlinter` in `~/.local/bin` (`--bin-dir` to change it) and
 the extension into VS Code. `build` does not cross-compile; the release
-workflow builds every platform.
+workflow builds every platform. Reload the VS Code window after `install`.
+CI packages the platform-neutral vsix and the wheel on every pull request, so
+a packaging mistake fails there rather than at a tag. The extension's bundled
+server is not committed: `dist.py build` and the release copy the binary they
+build into it before packaging.
 
 A release is a tag. `python3 scripts/dist.py bump X.Y.Z` sets the version in
 `Cargo.toml`, `Cargo.lock`, `pyproject.toml`, `uv.lock` and the extension's

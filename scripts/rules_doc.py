@@ -93,7 +93,8 @@ def main() -> int:
     print("A rule marked *no profile* is the exception: no profile reports it, `uqf`")
     print("included. It is a convention stricter than any profile asks for, and is on")
     print("only where `select` or `extend-select` names it - by its code, a prefix of")
-    print("it, or `ALL`.")
+    print("it, or `ALL` - except QP008, which only its own code selects")
+    print("([configuration.md](configuration.md#selecting-rules)).")
     print()
     for cat, title in CATEGORIES.items():
         group = by_cat.get(cat)

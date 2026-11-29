@@ -13,6 +13,7 @@ One line per page: what it holds and when to read it.
 | [ci.md](ci.md) | run it in GitHub Actions, GitLab CI or pre-commit, and adopt it on a tree with findings |
 | [editors.md](editors.md) | set up the server in VS Code, Neovim, Helix, Emacs, Sublime Text, Kakoune or Zed |
 | [lsp.md](lsp.md) | write an LSP client: supported requests, custom requests, `initializationOptions` |
+| [lsp-behaviour.md](lsp-behaviour.md) | learn what each language server feature does and when it refuses: rename, navigation, hover, completion, code actions, option details |
 | [design.md](design.md) | understand why there is no parser and what that costs, before adding a rule |
 | [ruff-applicability.md](ruff-applicability.md), [ruff-rules.md](ruff-rules.md) | check a proposed rule against what Ruff checks and what ports |
 | [development.md](development.md) | run the test suites, package a release, work on the VS Code extension |

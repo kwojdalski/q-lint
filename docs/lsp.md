@@ -2,7 +2,8 @@
 
 `qlinter --lsp` speaks the Language Server Protocol over stdin and stdout.
 This page is for someone writing or configuring a client; [editors.md](editors.md)
-has ready-made setups.
+has ready-made setups, and [lsp-behaviour.md](lsp-behaviour.md) says what
+each feature does and when it refuses.
 
 The server never runs the code it reads, and never starts a process or
 opens a connection. Everything below is answered from the source text and

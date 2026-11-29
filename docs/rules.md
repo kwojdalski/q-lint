@@ -41,7 +41,8 @@ that wants fewer findings narrows in its own configuration.
 A rule marked *no profile* is the exception: no profile reports it, `uqf`
 included. It is a convention stricter than any profile asks for, and is on
 only where `select` or `extend-select` names it - by its code, a prefix of
-it, or `ALL`.
+it, or `ALL` - except QP008, which only its own code selects
+([configuration.md](configuration.md#selecting-rules)).
 
 ## Syntax - source q cannot read at all
 
