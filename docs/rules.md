@@ -30,7 +30,7 @@ against real q and refused, with the numbers.
 
 | profile | reports |
 |---|---|
-| `general` | only what q refuses to run |
+| `general` | only what q refuses to parse or run |
 | `style` | `general`, plus q that runs and is wrong |
 | `styleq` | `style`, plus the published style-guide conventions |
 | `uqf` | every rule a profile turns on - the default |
@@ -41,7 +41,8 @@ that wants fewer findings narrows in its own configuration.
 A rule marked *no profile* is the exception: no profile reports it, `uqf`
 included. It is a convention stricter than any profile asks for, and is on
 only where `select` or `extend-select` names it - by its code, a prefix of
-it, or `ALL`.
+it, or `ALL` - except QP008, which only its own code selects
+([configuration.md](configuration.md#selecting-rules)).
 
 ## Syntax - source q cannot read at all
 

@@ -134,3 +134,12 @@ target) is listed as `dynamic` rather than guessed at.
 
 The line to hold is the one in `CLAUDE.md`: anything requiring the source to
 be evaluated is a change to the premise, not a feature.
+
+## Embedded languages
+
+Column-zero `p)` and `k)` blocks and their indented continuations are
+opaque to the built-in q checks; Python and K syntax is not validated.
+Normal q analysis resumes on the next nonblank, unindented q line - a bare
+`/` among them, which opens a block comment as it does anywhere - and `q)`
+bodies are checked normally. The Python-only repository hook's
+embedded-q-in-Python check is outside the standalone q analyzers' scope.
