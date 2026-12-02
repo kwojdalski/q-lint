@@ -620,7 +620,43 @@
             "type": "boolean",
             "default": true,
             "order": 125,
-            "markdownDescription": "Offer the result panel's **Pivot** view, and **q-lint: Show Result as Pivot**: rows by one column, columns by another, and the count, sum, average, min or max of a third."
+            "markdownDescription": "Offer the result panel's **Pivot** view, and **q-lint: Show Result as Pivot**: rows by one or more columns, columns by the values of another, and any number of aggregations - count, sum, avg, min, max, first, last, med, dev, count distinct - computed over the rows the panel holds. Its parts each have a setting of their own below."
+          },
+          "q-lint.results.pivot.buckets.enable": {
+            "type": "boolean",
+            "default": true,
+            "order": 125,
+            "markdownDescription": "Group a pivot's time column by a bucket - 1s to 4h, a day, a week from Monday, a month, a quarter, a year - floored as q's `xbar` floors. A bucket that makes at most 200 rows is picked for a time column added. Off, a time column groups by each value."
+          },
+          "q-lint.results.pivot.totals.enable": {
+            "type": "boolean",
+            "default": true,
+            "order": 125,
+            "markdownDescription": "Offer a pivot's **Totals**: a total row and, on a pivot with columns, a total column, each the aggregate of its rows - so an average's or a median's total is right, not a sum of the cells."
+          },
+          "q-lint.results.pivot.drilldown.enable": {
+            "type": "boolean",
+            "default": true,
+            "order": 125,
+            "markdownDescription": "Clicking a pivot's cell shows the rows behind it in the Grid view, until its **Drill-down** button clears them."
+          },
+          "q-lint.results.pivot.sort.enable": {
+            "type": "boolean",
+            "default": true,
+            "order": 125,
+            "markdownDescription": "Sort a pivot by a row key or a value column from its header."
+          },
+          "q-lint.results.pivot.query.enable": {
+            "type": "boolean",
+            "default": true,
+            "order": 125,
+            "markdownDescription": "Show the q that computes a pivot on the process - a functional select wrapping the query the result came from - and its **Copy Query** button. Only for a result of one statement. Nothing is sent: see `q-lint.results.pivot.server.enable`."
+          },
+          "q-lint.results.pivot.server.enable": {
+            "type": "boolean",
+            "default": false,
+            "order": 125,
+            "markdownDescription": "Offer a pivot's **Run on process**: send the pivot's q to the process the result came from, so the aggregation covers the whole result and not only the rows the panel holds, and show the table it answers. It runs the result's query again there. Off by default. Never on a process tagged `prod` or guarded by the read-only guard, never in direct evaluation (unwrapped), and only on the connected process."
           },
           "q-lint.results.charts.enable": {
             "type": "boolean",

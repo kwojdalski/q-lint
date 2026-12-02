@@ -27,7 +27,7 @@ Early version. A finding that looks wrong is worth an
   cheat sheet and offline help for q builtins.
 - **Processes**: add, tag and connect to q processes, run a line, selection,
   statement or file, and inspect namespaces, tables and functions.
-- **Results** in a grid or chart: sort, filter, pivot, export, dashboards.
+- **Results** in a grid or chart: sort, filter, pivot (time buckets, totals, drill-down, its q), export, dashboards.
 - **Debugging and testing**: logpoints, profiling, a Testing view for
   `test_*`, qUnit, `.qt` and k4unit suites, snapshots and coverage.
 - **Notebooks** (`.qnb`), **TorQ** gateways, logs and tickerplants, **HDB**

@@ -173,12 +173,16 @@ export const RESULT_FEATURES = [
   "columnFormats", "conditionalFormats", "cellCharts", "columnLayout", "depthChart", "mapChart", "linkedCharts", "chartPresets", "correlation", "sendResult",
   // The grid to a screen reader (#1187), and a result announced (#1188).
   "accessibleGrid", "announce",
+  // The pivot's parts (#3173): time buckets, totals, a cell's rows in the
+  // grid, sorting, its q and Copy Query, and Run on process.
+  "pivot.buckets", "pivot.totals", "pivot.drilldown", "pivot.sort", "pivot.query", "pivot.server",
 ] as const;
 export type ResultFeature = (typeof RESULT_FEATURES)[number];
 
 /// The features off unless turned on: paging keeps a result on the process
-/// and asks it for rows as the grid scrolls.
-const RESULT_FEATURES_OFF: ReadonlySet<ResultFeature> = new Set(["paging"]);
+/// and asks it for rows as the grid scrolls, and the pivot's Run on process
+/// sends the process a query.
+const RESULT_FEATURES_OFF: ReadonlySet<ResultFeature> = new Set(["paging", "pivot.server"]);
 
 export interface ResultViewSettings {
   /// Results kept as tabs, 1 to 50; 1 while the history is off.

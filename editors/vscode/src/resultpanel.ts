@@ -26,7 +26,8 @@
 // its tree (`grid.ts`'s `tree`), which the page opens level by level.
 //
 // A result can also be exported as Excel, Parquet, JSON, Markdown, q or HTML
-// (`resultexport.ts`), pivoted, and charted as an area, a step line or
+// (`resultexport.ts`), pivoted (`media/pivot.js`, which also writes the q
+// that Run on process sends), and charted as an area, a step line or
 // candles, on two axes, and saved as PNG or SVG. With paging on, a result
 // cut at gridLimit stays on the process (`grid.ts`'s `HELD`) and the grid
 // asks for more of it as it scrolls. A cell's drill-down templates run a
@@ -116,7 +117,7 @@ import type { Grid } from "./grid";
 import { iconsEscaped, plainMessage } from "./history";
 import { unsavedIn } from "./clicked";
 import { gatewayStatement } from "./gateway";
-import { statements } from "./statements";
+import { COMMAND_LINE, statements } from "./statements";
 
 /// `media/gridlook.js`'s helpers the column commands use, as the page does.
 interface GridLookHelpers {
@@ -125,6 +126,26 @@ interface GridLookHelpers {
   displayColumns(grid: Grid, layout: ColumnLayout | undefined): number[];
 }
 const GRID_LOOK = require("../media/gridlook.js") as GridLookHelpers;
+
+/// `media/pivot.js`'s q writer, which Run on process sends (#3173): the
+/// extension writes the q from the spec, not from text the page sends.
+interface PivotHelpers {
+  pivotSpec(grid: Grid, saved: unknown): unknown;
+  pivotQuery(grid: Grid, spec: unknown, original: string): { query?: string; error?: string };
+}
+const PIVOT = require("../media/pivot.js") as PivotHelpers;
+
+/// Whether the pivot's q can wrap `code`, the query a result came from
+/// (#3173): one statement, no system command, every line after its first
+/// indented so that it continues the statement where the q puts it.
+export function pivotWrappable(code: string): boolean {
+  const cut = statements(code);
+  if (cut.length !== 1) {
+    return false;
+  }
+  const lines = cut[0].split("\n");
+  return !COMMAND_LINE.test(lines[0]) && !lines[0].startsWith("\\") && lines.slice(1).every((l) => l.trim() === "" || /^[ \t]/.test(l));
+}
 
 /// What each rule comparison is called in its pick.
 const OP_LABELS: Record<RuleOp, string> = {
@@ -181,8 +202,10 @@ export interface Rendered {
   stats?: { name: string; count: number; nulls: number; distinct: number; min: string; max: string; mean: string }[];
   /// The tree view: the nodes drawn, and how many are open.
   tree?: { drawn: number; open: number; labels: string[] };
-  /// The pivot view: its row and column values, and its first row's cells.
-  pivot?: { rows: number; columns: string[]; first: string[]; note?: string };
+  /// The pivot view: its rows, its key and value columns, its first row's
+  /// keys and cells, the rows drawn when fewer, its total row, the process
+  /// it was computed on (Run on process), and its q.
+  pivot?: { rows: number; columns: string[]; first: string[]; note?: string; drawn?: number; total?: string[]; server?: string; query?: string };
   /// How the grid dressed its columns (#1012-#1015): the headers shown, in
   /// order, and the cells in view formatted, styled by a rule, drawn as a
   /// data bar or a sparkline; the columns frozen.
@@ -289,6 +312,7 @@ function resultHtml(webview: Webview, media: Uri, location: ResultsLocation): st
     `<script nonce="${nonce}" src="${file("worldoutline.js")}"></script>`,
     `<script nonce="${nonce}" src="${file("chartmore.js")}"></script>`,
     `<script nonce="${nonce}" src="${file("refocus.js")}"></script>`,
+    `<script nonce="${nonce}" src="${file("pivot.js")}"></script>`,
     `<script nonce="${nonce}" src="${file("result.js")}"></script>`,
     "</body></html>",
   ].join("\n");
@@ -317,6 +341,8 @@ interface PageMessage {
   row?: number;
   /// "copyText": text to put on the clipboard.
   text?: string;
+  /// "pivotRun": the pivot to compute on the process.
+  spec?: unknown;
   /// "look": the layout the page changed.
   layout?: unknown;
   /// "chartPreset": the chart drawn.
@@ -395,6 +421,9 @@ export class QueryModes {
   private pager: ((process: string, offset: number, count: number, token: string | undefined) => Promise<GridPage | PageLater | string>) | undefined;
   /// Runs a drill-down query on a process; set by the live half.
   private runner: ((code: string, process: string, from: string) => Promise<void>) | undefined;
+  /// Runs the pivot's q on a process, for Run on process (#3173); set by the
+  /// live half. Its answer, or why it was not run.
+  private pivotRunner: ((process: string, code: string) => Promise<GridAnswer | string>) | undefined;
   /// A page fetch under way, so a second is not sent behind it.
   private paging = false;
   /// Save Result Chart's requests, by key, until the page sends each image:
@@ -497,6 +526,11 @@ export class QueryModes {
   /// result it drills from.
   setRunner(runner: (code: string, process: string, from: string) => Promise<void>): void {
     this.runner = runner;
+  }
+
+  /// Where the live half runs the pivot's q (#3173).
+  setPivotRunner(runner: (process: string, code: string) => Promise<GridAnswer | string>): void {
+    this.pivotRunner = runner;
   }
 
   /// Whether a grid query should leave a cut result on the process for
@@ -686,6 +720,54 @@ export class QueryModes {
     }
     if (shown === this.shown) {
       this.post();
+    }
+  }
+
+  /// Run on process (#3173): the pivot `spec` of the result on show, as q
+  /// wrapping its query, on its process; the table it answers, or why
+  /// there is none, goes back to `webview` under `key`. Nothing is sent
+  /// while the feature is off, for a result whose query cannot be wrapped,
+  /// or where the live half refuses it (pageHeld's rules).
+  private async runPivot(webview: Webview, key: unknown, spec: unknown): Promise<void> {
+    const shown = this.shown;
+    if (shown === undefined || typeof key !== "string") {
+      return;
+    }
+    const reply = (body: { grid?: Grid; error?: string }): void => {
+      void webview.postMessage({ type: "pivotResult", id: shown.id, key, ...body });
+    };
+    const enable = this.viewSettings().enable;
+    if (!enable.pivot || !enable["pivot.server"]) {
+      reply({ error: "it is turned off: turn it on with the setting q-lint.results.pivot.server.enable." });
+      return;
+    }
+    if (shown.merged === true || !pivotWrappable(shown.code)) {
+      reply({ error: "the result's query is not one statement the pivot's q can wrap." });
+      return;
+    }
+    const grid = toGrid(shown.payload, -1);
+    const built = PIVOT.pivotQuery(grid, PIVOT.pivotSpec(grid, spec), shown.code);
+    if (built.query === undefined) {
+      reply({ error: built.error ?? "the pivot has no q." });
+      return;
+    }
+    if (this.pivotRunner === undefined) {
+      reply({ error: "no process is connected." });
+      return;
+    }
+    try {
+      const answer = await this.pivotRunner(shown.process, built.query);
+      if (typeof answer === "string") {
+        reply({ error: answer });
+      } else if (!answer.ok) {
+        reply({ error: answer.error });
+      } else if (answer.grid === undefined) {
+        reply({ error: answer.gridError ?? "its value is not a table." });
+      } else {
+        reply({ grid: toGrid(answer.grid, settings().gridDecimals) });
+      }
+    } catch (error) {
+      reply({ error: error instanceof Error ? error.message : String(error) });
     }
   }
 
@@ -905,6 +987,8 @@ export class QueryModes {
       void env.clipboard.writeText(message.text);
     } else if (message.type === "more") {
       void this.loadMore(false);
+    } else if (message.type === "pivotRun") {
+      void this.runPivot(webview, message.key, message.spec);
     } else if (message.type === "image" && message.key !== undefined && this.images.has(message.key)) {
       // A chart asked for to send to a notebook or a report.
       const resolve = this.images.get(message.key);
@@ -1752,6 +1836,16 @@ export class QueryModes {
         sendResult: features.enable.sendResult,
         accessibleGrid: features.enable.accessibleGrid,
         announce: features.enable.announce,
+      },
+      // The pivot's parts (#3173), and whether its q can wrap the code.
+      pivotFeatures: {
+        buckets: features.enable["pivot.buckets"],
+        totals: features.enable["pivot.totals"],
+        drilldown: features.enable["pivot.drilldown"],
+        sort: features.enable["pivot.sort"],
+        query: features.enable["pivot.query"],
+        server: features.enable["pivot.server"],
+        wrappable: this.shown.merged !== true && pivotWrappable(code),
       },
       // The look of the features on, and the saved query it came from.
       look: lookParts(this.shown.look, this.lookOn(features)),

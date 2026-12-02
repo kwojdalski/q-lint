@@ -92,13 +92,34 @@ column with its footer in Thrift's compact protocol. The extension's tests
 read them back with openpyxl, pyarrow and DuckDB when `QLINT_TEST_READBACK`
 names a Python that has them.
 
-**Pivot** (or **Show Result as Pivot**) turns the rows shown into a table:
-one row per value of one column, one column per value of another (or none),
-and in each cell the count, sum, average, min or max of a third, chosen
-above it. Values are in q's order, as the grid sorts them; a count counts
-the non-null values (or the rows), and the others a numeric column's values
-without its nulls and infinities. At most 100 column values are shown, and
-**Copy Pivot** copies it as CSV.
+**Pivot** (or **Show Result as Pivot**) turns the rows shown into a table,
+as TimeStored's qStudio and Pulse pivot does. **Rows** groups by one or more
+columns, in order, offered fewest values first; a time column groups by a
+bucket - 1s to 4h, a day, a week from Monday, a month, a quarter, a year -
+floored as q's `xbar` floors, and one added picks the finest bucket that
+makes at most 200 rows. **Columns** makes each value of another column a
+column (at most 100, with a note when there were more). **Values** takes any
+number of aggregations, each of a column: count, sum, avg, min, max, first,
+last, med, dev and count distinct, the numeric ones of a numeric column
+only. Each is q's: a group of nulls only sums to 0, its min is 0W, its max
+-0W; first and last are in the result's order; count counts the values that
+are not null (or the rows). **Totals** adds a total row and, with columns, a
+total column, each the aggregate of its rows, so an average's total is the
+average of the rows, not of the cells. A header sorts by its key or value;
+a cell clicked shows the rows behind it in the Grid view, until its
+**Drill-down** button clears them. **Copy Pivot** copies the table as CSV.
+
+For a result of one statement, the pivot also shows the q that computes it on
+the process - a functional select wrapping the result's query, pivoted as
+[code.kx.com's pivoting tables](https://code.kx.com/q/kb/pivoting-tables/)
+does it - and **Copy Query** copies it. **Run on process**
+(`q-lint.results.pivot.server.enable`, off by default) sends that q to the
+process the result came from, which runs the result's query again, and shows
+the table it answers: the aggregation covers the whole result, not only the
+rows the panel holds. It runs only on the connected process, never on one
+tagged `prod` or guarded by the read-only guard, and never in direct
+evaluation. The two agree: the extension's tests run the q on a real process
+and compare it, cell for cell, with the panel's own pivot.
 
 The chart also draws an **area**, a **step** line and **candles**: open,
 high, low and close columns found by name (`open` or `o`, and so on, any
@@ -350,7 +371,9 @@ paging, the pivot, the new charts, drill-down, the Data Wrangler, cell edits,
 the plots, column formats, conditional formats, sparklines and data bars,
 the column layout, the depth chart, the map, linked panes, chart presets,
 correlation, Send to..., the accessible grid and the announcements - has its own `q-lint.results.<feature>.enable`
-setting, on by default but for paging.
+setting, on by default but for paging; and so does each part of the pivot,
+`q-lint.results.pivot.<part>.enable` (`buckets`, `totals`, `drilldown`,
+`sort`, `query`, `server`), on by default but for `server`.
 Turned off, its button and command are gone (the command, run anyway, says
 which setting turns it back on), and a change applies at once, without a
 reload.

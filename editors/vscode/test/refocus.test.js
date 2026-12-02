@@ -219,13 +219,15 @@ test("a pivot or chart control changed from the keyboard keeps the focus (#1346)
   const page = loadPage(undefined);
   const controls = (tag) => page.body.all((e) => e.tagName === tag && [e.parent?.className, e.parent?.parent?.className].includes("controls"));
   page.send(result("s.1", TABLE, { view: "pivot" }));
-  // The pivot's "columns" select, the second of four.
-  const columns = controls("SELECT")[1];
+  // The pivot's "columns" select, the third: after the rows' and + row.
+  const pivotSelects = () => page.body.all((e) => e.className === "pivot-view")[0].all((e) => e.tagName === "SELECT");
+  const columns = pivotSelects()[2];
   columns.focus();
-  columns.value = "0";
+  columns.value = "1";
   columns.fire("change");
-  assert.strictEqual(page.rendered().pivot.columns.length, 3, "pivoted by sym");
-  assert.strictEqual(activeIn(page.body), controls("SELECT")[1]);
+  // By sym, pivoted on px's three values: the count and sum of each, and their totals.
+  assert.strictEqual(page.rendered().pivot.columns.length, 9, "pivoted on px");
+  assert.strictEqual(activeIn(page.body), pivotSelects()[2]);
   assert.notStrictEqual(activeIn(page.body), columns, "the controls were drawn again");
   // The chart: a series' checkbox, then the kind.
   page.button("Chart").fire("click");

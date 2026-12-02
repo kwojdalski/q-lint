@@ -21,21 +21,13 @@
     return grid.cells.length === 0 ? 0 : grid.cells[0].length;
   }
 
-  /// Two texts in code point order, as q sorts them: grid.ts's
-  /// codePointOrder (#1642).
-  function textOrder(a, b) {
-    const n = Math.min(a.length, b.length);
-    for (let i = 0; i < n; i++) {
-      const x = a.charCodeAt(i);
-      const y = b.charCodeAt(i);
-      if (x !== y) {
-        const sx = x >= 0xd800 && x <= 0xdfff;
-        const sy = y >= 0xd800 && y <= 0xdfff;
-        return sx !== sy ? (sx ? 1 : -1) : x < y ? -1 : 1;
-      }
-    }
-    return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
-  }
+  /// pivot.js: the pivot, and the comparisons and texts it shares with the
+  /// grid and the statistics.
+  const PV = typeof module !== "undefined" && module.exports ? require("./pivot.js") : root.qlintPivot;
+  const textOrder = PV.textOrder;
+  const isNull = PV.isNull;
+  const meanText = PV.meanText;
+  const average = PV.average;
 
   /// The rows to show, in order: those whose cells hold each column's filter
   /// text (ignoring case), sorted by `sort` ({column, descending}) when set.
@@ -141,32 +133,6 @@
     const range = Math.max(1, MAX_HEIGHT - height);
     const n = Math.max(0, count - Math.ceil(height / ROW));
     return n === 0 ? 0 : Math.min(range, (first / n) * range);
-  }
-
-  const NULL_GUID = "00000000-0000-0000-0000-000000000000";
-
-  /// Whether a cell shows a null: blank, as grid.ts writes every null but
-  /// a guid's and a char's.
-  function isNull(type, text) {
-    return text === "" || (type === 2 && text === NULL_GUID) || (type === 10 && text === " ");
-  }
-
-  /// A mean, or a pivot's sum, min or max, as shown: twelve significant
-  /// digits at most, but every digit of its whole part, so
-  /// 123456789012345 is not 123456789012000 (#1487).
-  function meanText(x) {
-    if (!Number.isFinite(x)) {
-      // A sum past the largest float, as q's `sum` gives it (#1492).
-      return x < 0 ? "-0w" : "0w";
-    }
-    return Math.abs(x) >= 1e12 ? String(x) : String(Number(x.toPrecision(12)));
-  }
-
-  /// A mean as q's avg gives it, the sum over the count: the running mean
-  /// gathers an ulp of error that shows at 1e12 and more (#1735). The
-  /// running mean only when the sum is past the largest float.
-  function average(sum, running, n) {
-    return Number.isFinite(sum) ? sum / n : running;
   }
 
   /// Each column's statistics over `rows`, the rows shown: {name, type,
@@ -295,146 +261,12 @@
     return node.children.length > 0 || (node.text === "" && node.count > 0 && node.type >= 0 && node.type < 98);
   }
 
-  const AGGREGATIONS = ["count", "sum", "avg", "min", "max"];
-
-  /// A pivot of `rows` (#925): one row per distinct value of column
-  /// `spec.row`, one column per distinct value of `spec.column` (-1: one
-  /// column), each cell `spec.agg` of column `spec.value` over the rows
-  /// with both. `count` counts the non-null values (every row, with
-  /// `spec.value` -1); the others take a numeric column's values, nulls
-  /// left out. An infinity is a value, as q's aggregates take it (#3077):
-  /// a float's is 0w, so a sum holding one is 0w and one holding both is a
-  /// null; a whole number's is the largest its type holds, and its sum
-  /// wraps as q's does (a long's is a long, a short's or an int's an int).
-  /// Values are ordered as q sorts them (the ranks),
-  /// or by text where q could not. At most `maxColumns` column values; the
-  /// note says how many more there were. {rows: [text], columns: [text],
-  /// cells: [[text]], note?}.
+  /// The pivot (#925, #3173) of `rows` by `spec`, a spec the page keeps -
+  /// #925's single row, column and value too - as pivot.js's pivotTable
+  /// computes it; null for a spec with no row left to group by.
   function pivot(grid, rows, spec, maxColumns) {
-    const most = maxColumns || 100;
-    const agg = AGGREGATIONS.indexOf(spec.agg) >= 0 ? spec.agg : "count";
-    const valueColumn = spec.value >= 0 && spec.value < grid.columns.length ? spec.value : -1;
-    const numbers = valueColumn >= 0 && grid.columns[valueColumn].numeric ? grid.values[valueColumn] : null;
-    const whole = numbers !== null && [5, 6, 7].indexOf(grid.columns[valueColumn].type) >= 0;
-    // A whole column's bits, and its infinity.
-    const bits = !whole ? 0 : grid.columns[valueColumn].type === 7 ? 64 : grid.columns[valueColumn].type === 6 ? 32 : 16;
-    const top = whole ? (1n << BigInt(bits - 1)) - 1n : 0n;
-    if (agg !== "count" && !numbers) {
-      return { rows: [], columns: [], cells: [], note: "Choose a numeric column to take the " + agg + " of, or count." };
-    }
-    // Grouped by rank where q ranked the column, so floats the grid rounds
-    // alike stay apart as q's `by` keeps them (#2078); by text where it did
-    // not. A group is labelled by its first row's text.
-    const keys = function (c) {
-      if (c < 0 || c >= grid.columns.length) {
-        return { of: function () { return ""; }, order: [""], label: function () { return ""; } };
-      }
-      const cells = grid.cells[c];
-      const rank = grid.rank[c] && grid.rank[c].length === cells.length ? grid.rank[c] : null;
-      const of = rank ? function (r) { return rank[r]; } : function (r) { return cells[r]; };
-      const first = new Map();
-      rows.forEach(function (r) {
-        if (!first.has(of(r))) {
-          first.set(of(r), r);
-        }
-      });
-      const order = Array.from(first.keys());
-      order.sort(rank ? function (a, b) { return a - b; } : textOrder);
-      return { of: of, order: order, label: function (k) { return cells[first.get(k)]; } };
-    };
-    const across = keys(spec.row);
-    const down = keys(spec.column);
-    const shown = down.order.slice(0, most);
-    const at = new Map();
-    shown.forEach(function (k, i) { at.set(k, i); });
-    const acc = new Map();
-    rows.forEach(function (r) {
-      const j = at.get(down.of(r));
-      if (j === undefined) {
-        return;
-      }
-      const k = across.of(r);
-      if (!acc.has(k)) {
-        acc.set(k, shown.map(function () { return { n: 0, sum: 0, mean: 0, min: Infinity, max: -Infinity }; }));
-      }
-      const a = acc.get(k)[j];
-      if (agg === "count") {
-        if (valueColumn < 0 || !isNull(grid.columns[valueColumn].type, grid.cells[valueColumn][r])) {
-          a.n++;
-        }
-        return;
-      }
-      // `values` holds an infinity as a null: the cell tells them apart.
-      const cell = grid.cells[valueColumn][r];
-      const inf = numbers[r] === null && /^-?0w$/i.test(cell) ? (cell.charAt(0) === "-" ? -1 : 1) : 0;
-      if (inf !== 0 && !whole) {
-        a.n++;
-        a[inf > 0 ? "up" : "down"] = true;
-        return;
-      }
-      const v = inf !== 0 ? inf * Number(top) : numbers[r];
-      if (v !== null) {
-        a.n++;
-        a.sum += v;
-        a.mean += v / a.n - a.mean / a.n;
-        a.min = Math.min(a.min, v);
-        a.max = Math.max(a.max, v);
-        // A short, int or long by its digits: a double past 2^53 is a
-        // number no cell holds (#2451).
-        const digits = whole ? cell : "";
-        if (whole && (inf !== 0 || /^-?\d+$/.test(digits)) && a.exact !== false) {
-          const b = inf !== 0 ? BigInt(inf) * top : BigInt(digits);
-          a.exact = { sum: (a.exact ? a.exact.sum : 0n) + b, min: a.exact && a.exact.min < b ? a.exact.min : b, max: a.exact && a.exact.max > b ? a.exact.max : b };
-        } else {
-          a.exact = false;
-        }
-      }
-    });
-    // A whole number of `width` bits as q writes it: wrapped to them, its
-    // infinities 0W and -0W, its null blank.
-    const wholeText = function (b, width) {
-      const most = (1n << BigInt(width - 1)) - 1n;
-      const w = BigInt.asIntN(width, b);
-      return w === most ? "0W" : w === -most ? "-0W" : w === -most - 1n ? "" : String(w);
-    };
-    const text = function (a) {
-      if (agg === "count") {
-        return String(a.n);
-      }
-      if (a.n === 0) {
-        return "";
-      }
-      if (a.up || a.down) {
-        if (agg === "min" || agg === "max") {
-          return (agg === "min" ? a.down : a.up) ? (agg === "min" ? "-0w" : "0w") : meanText(agg === "min" ? a.min : a.max);
-        }
-        return a.up && a.down ? "" : a.up ? "0w" : "-0w";
-      }
-      if (a.exact && agg !== "avg") {
-        return wholeText(a.exact[agg], agg === "sum" ? Math.max(bits, 32) : bits);
-      }
-      if (a.exact && bits === 64) {
-        // A long's avg is of its sum, which wraps: of 1 and 0W, a null.
-        const sum = BigInt.asIntN(64, a.exact.sum);
-        return sum === -top - 1n ? "" : meanText(Number(sum) / a.n);
-      }
-      return meanText(agg === "sum" ? a.sum : agg === "avg" ? average(a.sum, a.mean, a.n) : agg === "min" ? a.min : a.max);
-    };
-    const out = { rows: across.order.map(across.label), columns: spec.column >= 0 ? shown.map(down.label) : [agg], cells: across.order.map(function (k) { return (acc.get(k) || shown.map(function () { return { n: 0, sum: 0, min: Infinity, max: -Infinity }; })).map(text); }) };
-    if (down.order.length > shown.length) {
-      out.note = "The first " + shown.length + " of " + down.order.length + " values of " + grid.columns[spec.column].name + " are shown as columns.";
-    }
-    return out;
-  }
-
-  /// The pivot a result starts with: rows by its first column that is not
-  /// numeric (or its first), and the sum of its first numeric column
-  /// other than that, or a count.
-  function defaultPivot(grid) {
-    let row = grid.columns.findIndex(function (c) { return !c.numeric; });
-    row = row < 0 ? 0 : row;
-    const value = grid.columns.findIndex(function (c, i) { return c.numeric && i !== row; });
-    return { row: row, column: -1, value: value, agg: value >= 0 ? "sum" : "count" };
+    const s = PV.pivotSpec(grid, spec);
+    return s === null ? null : PV.pivotTable(grid, rows, s, maxColumns);
   }
 
   /// The header rows above the data in the accessible grid (#1187): the
@@ -479,20 +311,10 @@
     return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
   }
 
-  /// The pivot `p` of `grid` by `spec` as CSV, each line ending in \n. The
-  /// names and a symbol's or string's values go through csvCell; a numeric
-  /// or temporal column's values and the aggregates are q's text or the
-  /// page's own numbers, written as they are (#3075).
-  function pivotCsv(grid, spec, p) {
-    const field = function (c) {
-      const column = grid.columns[c];
-      return column && (column.numeric || column.temporal) ? function (t) { return csvCell(t, true); } : function (t) { return csvCell(t); };
-    };
-    const head = [csvCell(grid.columns[spec.row] ? grid.columns[spec.row].name : "")].concat(p.columns.map(spec.column >= 0 ? field(spec.column) : function (t) { return csvCell(t); }));
-    const lines = [head.join(",")].concat(p.rows.map(function (k, i) {
-      return [field(spec.row)(k)].concat(p.cells[i].map(function (t) { return csvCell(t, true); })).join(",");
-    }));
-    return lines.join("\n") + "\n";
+  /// The pivot `table` of `grid` by `spec` as CSV: pivot.js's, each field
+  /// through csvCell.
+  function pivotCsv(grid, spec, table) {
+    return PV.pivotCsv(grid, PV.pivotSpec(grid, spec), table, csvCell);
   }
 
   /// `map[key]` when `map` has it of its own: a column named constructor
@@ -549,8 +371,8 @@
     announcement: announcement,
     HEAD_ROWS: HEAD_ROWS,
     pivot: pivot,
-    defaultPivot: defaultPivot,
-    AGGREGATIONS: AGGREGATIONS,
+    defaultPivot: PV.defaultPivot,
+    AGGREGATIONS: PV.AGGREGATIONS,
     visibleRows: visibleRows,
     textOrder: textOrder,
     chartColumns: chartColumns,
@@ -589,7 +411,7 @@
   const KIND_NAMES = { candlestick: "Candlestick", depth: "Depth (order book)", map: "Map", linked: "Linked panes" };
   const VIEWS = { grid: "Grid", chart: "Chart", stats: "Stats", tree: "Tree", pivot: "Pivot", corr: "Correlation" };
   const state = Object.assign(
-    { id: 0, view: "grid", sort: null, filters: [], kind: "line", columns: null, bins: C.BINS, top: 0, compare: false, open: [""], saved: {}, control: null, pivot: null, y2: -1, colours: {}, mapSize: -1, mapColour: -1, zoom: null },
+    { id: 0, view: "grid", sort: null, filters: [], kind: "line", columns: null, bins: C.BINS, top: 0, compare: false, open: [""], saved: {}, control: null, pivot: null, drill: null, y2: -1, colours: {}, mapSize: -1, mapColour: -1, zoom: null },
     vscode.getState() || {},
   );
   let result = null;
@@ -852,6 +674,17 @@
       });
       extras.push(show);
     }
+    if (drilled()) {
+      const clear = el("button", "on", "Drill-down \u00d7");
+      clear.title = "Showing the rows behind the pivot cell " + state.drill.label + ". Show every row again";
+      clear.addEventListener("click", function () {
+        state.drill = null;
+        rows = shownRows(grid);
+        save();
+        draw();
+      });
+      extras.push(clear);
+    }
     const tail = [meta, copy, exporter];
     if (feature("sendResult")) {
       const send = el("button", "", "Send to...");
@@ -932,7 +765,23 @@
 
   /// The rows the grid shows: the filters and sort of the columns drawn.
   function shownRows(grid) {
-    return visibleRows(grid, state.filters, state.sort, shownAs(grid), drawnColumns(grid));
+    const shown = visibleRows(grid, state.filters, state.sort, shownAs(grid), drawnColumns(grid));
+    const behind = drilled();
+    return behind ? shown.filter(function (r) { return behind.has(r); }) : shown;
+  }
+
+  /// The rows behind the pivot cell drilled into (#3173), a filter like the
+  /// columns' ones: only on the run of the result it was drilled on.
+  let drillSet = null;
+  function drilled() {
+    const d = state.drill;
+    if (!d || !result || d.run !== result.run || !Array.isArray(d.rows)) {
+      return null;
+    }
+    if (!drillSet || drillSet.of !== d) {
+      drillSet = { of: d, rows: new Set(d.rows) };
+    }
+    return drillSet.rows;
   }
 
   function dressGrid() {
@@ -1643,76 +1492,410 @@
     }
   }
 
-  // --- pivot
+  // --- pivot (#925, #3173)
+
+  /// Whether a part of the pivot is on (q-lint.results.pivot.<name>.enable),
+  /// and `wrappable`, whether the result's query can be wrapped by the
+  /// pivot's q: as the extension sends them. A result sent without them
+  /// has the parts drawn on the page, and neither the q nor Run on process.
+  function pivotFeature(name) {
+    const p = result.pivotFeatures;
+    return p ? p[name] === true : ["buckets", "totals", "drilldown", "sort"].indexOf(name) >= 0;
+  }
+
+  /// A spec as the q it makes: what the process's answer is the pivot of.
+  function pivotKey(spec) {
+    return JSON.stringify({ rows: spec.rows, pivot: spec.pivot, values: spec.values, totals: spec.totals });
+  }
+
+  /// The pivot the process computed (#3173), {id, run, spec, grid?, error?,
+  /// process}, and the one asked for and not answered yet, {key, spec, id}.
+  /// Neither is kept with the page: run again after a reload.
+  let serverPivot = null;
+  let pivotAsked = null;
+  /// The columns offered as row groups, for the grid and rows they were
+  /// counted over.
+  let candidateCache = null;
+
+  /// The spec the page draws: the one kept, or the result's first, with
+  /// what a part turned off adds taken out.
+  function pivotNow(grid) {
+    let spec = PV.pivotSpec(grid, state.pivot) || PV.defaultPivot(grid, rows);
+    if (!pivotFeature("buckets")) {
+      spec.rows.forEach(function (g) { g.bucket = ""; });
+      if (spec.pivot) {
+        spec.pivot.bucket = "";
+      }
+    }
+    if (!pivotFeature("totals")) {
+      spec.totals = false;
+    }
+    if (!pivotFeature("sort")) {
+      spec.sort = null;
+    }
+    state.pivot = spec;
+    return spec;
+  }
+
+  /// What a pivot cell stands for, for the grid's note: each key and the
+  /// pivot-on value, by name.
+  function drillLabel(grid, spec, table, i, j) {
+    const parts = [];
+    if (i >= 0) {
+      spec.rows.forEach(function (g, k) {
+        parts.push(grid.columns[g.column].name + (g.bucket ? " (" + g.bucket + ")" : "") + " = " + table.rows[i][k]);
+      });
+    }
+    const p = table.columns.length - (table.total ? spec.values.length : 0);
+    if (spec.pivot && j < p) {
+      const per = p / spec.values.length;
+      parts.push(grid.columns[spec.pivot.column].name + (spec.pivot.bucket ? " (" + spec.pivot.bucket + ")" : "") + " = " + table.pivotLabels[j % per]);
+    }
+    return parts.length ? parts.join(", ") : "every row";
+  }
+
+  /// Show the grid of the rows behind pivot cell (i, j), i -1 the total row.
+  function drillTo(grid, spec, table, i, j) {
+    state.drill = { run: result.run, rows: table.members(i, j).slice(), label: drillLabel(grid, spec, table, i, j) };
+    state.view = "grid";
+    rows = shownRows(grid);
+    save();
+    draw();
+  }
 
   function drawPivot() {
     const grid = result.grid;
     pivotView.replaceChildren();
-    if (!state.pivot) {
-      state.pivot = defaultPivot(grid);
-    }
-    const spec = state.pivot;
+    const spec = pivotNow(grid);
+    const change = function () {
+      save();
+      FOCUS.over(drawPivot);
+    };
     const controls = el("div", "controls");
-    const choose = function (label, key, options) {
-      const box = el("label", "", label + " ");
+    // Counted once for the rows shown, not at each control changed.
+    if (!candidateCache || candidateCache.grid !== grid || candidateCache.rows !== rows) {
+      candidateCache = { grid: grid, rows: rows, list: PV.groupCandidates(grid, rows) };
+    }
+    const candidates = candidateCache.list;
+    const nameOf = function (c) { return grid.columns[c].name; };
+    const option = function (select, value, text, chosen, disabled) {
+      const o = el("option", "", text);
+      o.value = String(value);
+      o.selected = chosen;
+      o.disabled = disabled === true;
+      select.append(o);
+    };
+    const part = function (label) {
+      const box = el("div", "pivot-part");
+      box.append(el("span", "pivot-label", label));
+      controls.append(box);
+      return box;
+    };
+    const used = function (c) {
+      return spec.rows.some(function (g) { return g.column === c; }) || (spec.pivot !== null && spec.pivot.column === c);
+    };
+    const bucketed = function (g) { return g.bucket && pivotFeature("buckets") ? g.bucket : ""; };
+    /// A group's bucket menu, for a time column while buckets are on.
+    const bucketMenu = function (box, g, what) {
+      const offered = PV.bucketsFor(grid.columns[g.column].type);
+      if (!pivotFeature("buckets") || offered.length === 0) {
+        return;
+      }
       const select = el("select");
-      options.forEach(function (o) {
-        const opt = el("option", "", o[1]);
-        opt.value = String(o[0]);
-        opt.selected = String(o[0]) === String(spec[key]);
-        select.append(opt);
-      });
+      select.title = "Group " + what + " by a time bucket, as q's xbar floors";
+      option(select, "", "each value", g.bucket === "");
+      offered.forEach(function (b) { option(select, b, b, g.bucket === b); });
       select.addEventListener("change", function () {
-        spec[key] = key === "agg" ? select.value : Number(select.value);
-        save();
-        FOCUS.over(drawPivot);
+        g.bucket = select.value;
+        change();
       });
       box.append(select);
-      controls.append(box);
     };
-    const named = grid.columns.map(function (c, i) { return [i, c.name]; });
-    choose("rows", "row", named);
-    choose("columns", "column", [[-1, "(none)"]].concat(named));
-    choose("values", "value", [[-1, "(rows)"]].concat(named));
-    choose("as", "agg", AGGREGATIONS.map(function (a) { return [a, a]; }));
-    const p = pivot(grid, rows, spec);
+    /// A group column's menu: `pick` its column, by fewest values first.
+    const columnMenu = function (box, current, allow, pick, none) {
+      const select = el("select");
+      if (none !== undefined) {
+        option(select, -1, none, current < 0);
+      }
+      candidates.forEach(function (k) {
+        if (k.column === current || allow(k.column)) {
+          option(select, k.column, nameOf(k.column) + " (" + k.distinct.toLocaleString("en-US") + ")", k.column === current);
+        }
+      });
+      select.addEventListener("change", function () {
+        pick(Number(select.value));
+        change();
+      });
+      box.append(select);
+      return select;
+    };
+    const free = function (c) { return !used(c); };
+    const newGroup = function (c) {
+      return { column: c, bucket: pivotFeature("buckets") ? PV.autoBucket(grid, c, rows) : "" };
+    };
+    // Rows: the group columns, in order.
+    const rowBox = part("Rows");
+    spec.rows.forEach(function (g, k) {
+      const one = el("span", "pivot-item");
+      columnMenu(one, g.column, free, function (c) { spec.rows[k] = newGroup(c); });
+      bucketMenu(one, g, "rows");
+      if (k > 0) {
+        const up = el("button", "", "↑");
+        up.title = "Group by " + nameOf(g.column) + " before " + nameOf(spec.rows[k - 1].column);
+        up.setAttribute("aria-label", "Move " + nameOf(g.column) + " up");
+        up.addEventListener("click", function () {
+          spec.rows.splice(k - 1, 0, spec.rows.splice(k, 1)[0]);
+          change();
+        });
+        one.append(up);
+      }
+      if (spec.rows.length > 1) {
+        const off = el("button", "", "×");
+        off.title = "Stop grouping by " + nameOf(g.column);
+        off.setAttribute("aria-label", "Remove " + nameOf(g.column));
+        off.addEventListener("click", function () {
+          spec.rows.splice(k, 1);
+          change();
+        });
+        one.append(off);
+      }
+      rowBox.append(one);
+    });
+    if (candidates.some(function (k) { return free(k.column); })) {
+      const add = columnMenu(rowBox, -1, free, function (c) {
+        if (c >= 0) {
+          spec.rows.push(newGroup(c));
+        }
+      }, "+ row");
+      add.title = "Group by another column too: the fewest values first";
+    }
+    // Columns: the pivot-on column.
+    const columnBox = part("Columns");
+    columnMenu(columnBox, spec.pivot ? spec.pivot.column : -1, function (c) { return free(c) && PV.canPivotOn(grid, c); }, function (c) {
+      spec.pivot = c < 0 ? null : newGroup(c);
+    }, "(none)");
+    if (spec.pivot) {
+      bucketMenu(columnBox, spec.pivot, "columns");
+    }
+    // Values: each aggregation and its column.
+    const valueBox = part("Values");
+    const firstNumeric = grid.columns.findIndex(function (c) { return c.numeric; });
+    spec.values.forEach(function (v, k) {
+      const one = el("span", "pivot-item");
+      const agg = el("select");
+      // A numeric one is refused only where no column is numeric.
+      PV.AGGREGATIONS.forEach(function (a) {
+        option(agg, a, PV.AGG_INFO[a].label, a === v.agg, PV.AGG_INFO[a].numeric && firstNumeric < 0);
+      });
+      agg.addEventListener("change", function () {
+        v.agg = agg.value;
+        // A numeric aggregation of a column that is not: the first numeric
+        // column. The rows are counted only.
+        if (!PV.canAggregate(grid, v.agg, v.column)) {
+          v.column = PV.AGG_INFO[v.agg].numeric ? firstNumeric : v.column < 0 ? 0 : v.column;
+        }
+        change();
+      });
+      one.append(agg);
+      const target = el("select");
+      if (v.agg === "count") {
+        option(target, -1, "(rows)", v.column < 0);
+      }
+      grid.columns.forEach(function (c, i) {
+        if (PV.canAggregate(grid, v.agg, i)) {
+          option(target, i, c.name, i === v.column);
+        }
+      });
+      target.addEventListener("change", function () {
+        v.column = Number(target.value);
+        change();
+      });
+      one.append(target);
+      if (spec.values.length > 1) {
+        const off = el("button", "", "×");
+        off.title = "Remove " + PV.AGG_INFO[v.agg].label;
+        off.setAttribute("aria-label", "Remove value " + (k + 1));
+        off.addEventListener("click", function () {
+          spec.values.splice(k, 1);
+          change();
+        });
+        one.append(off);
+      }
+      valueBox.append(one);
+    });
+    const more = el("button", "", "+ value");
+    more.title = "Aggregate another column, or the same one another way";
+    more.addEventListener("click", function () {
+      const next = firstNumeric >= 0 ? ["sum", "avg", "min", "max", "med", "dev"].map(function (a) { return { agg: a, column: firstNumeric }; }) : [];
+      const fresh = next.concat([{ agg: "count", column: -1 }]).find(function (n) {
+        return !spec.values.some(function (w) { return w.agg === n.agg && w.column === n.column; });
+      });
+      spec.values.push(fresh || { agg: "count", column: -1 });
+      change();
+    });
+    valueBox.append(more);
+    if (pivotFeature("totals")) {
+      const label = el("label", "", "Totals ");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = spec.totals;
+      box.title = "A total row, and on a pivot a total column: each aggregate of their rows";
+      box.addEventListener("change", function () {
+        spec.totals = box.checked;
+        change();
+      });
+      label.append(box);
+      controls.append(label);
+    }
+    // The table: the process's, when it answered for this spec; else the
+    // rows the page holds.
+    const key = pivotKey(spec);
+    const served = serverPivot && serverPivot.id === result.id && serverPivot.run === result.run && serverPivot.spec === key ? serverPivot : null;
+    const asked = pivotAsked && pivotAsked.id === result.id && pivotAsked.spec === key;
+    const table = served && served.grid ? PV.serverTable(served.grid, spec.rows.length, spec.totals) : pivot(grid, rows, spec);
+    const head = table.keys.concat(table.columns);
+    const actions = el("div", "pivot-actions");
     const copy = el("button", "", "Copy Pivot");
     copy.title = "The pivot as CSV";
-    const head = [grid.columns[spec.row] ? grid.columns[spec.row].name : ""].concat(p.columns);
     copy.addEventListener("click", function () {
-      vscode.postMessage({ type: "copyText", id: result.id, text: pivotCsv(grid, spec, p) });
+      vscode.postMessage({ type: "copyText", id: result.id, text: pivotCsv(grid, spec, table) });
     });
-    controls.append(copy);
+    actions.append(copy);
+    const wraps = pivotFeature("wrappable");
+    const query = wraps && pivotFeature("query") ? PV.pivotQuery(grid, spec, result.code) : null;
+    if (query && query.query) {
+      const copyQuery = el("button", "", "Copy Query");
+      copyQuery.title = "The q that computes this pivot on the process, wrapping the result's query";
+      copyQuery.addEventListener("click", function () {
+        vscode.postMessage({ type: "copyText", id: result.id, text: query.query });
+      });
+      actions.append(copyQuery);
+    }
+    if (wraps && pivotFeature("server") && !table.error) {
+      const run = el("button", served && served.grid ? "on" : "", "Run on process");
+      run.title = "Compute the pivot on " + result.process + " over the whole result, not only the rows held here";
+      run.disabled = asked;
+      run.addEventListener("click", function () {
+        pivotAsked = { key: String(result.id) + ":" + Date.now() + ":" + Math.random(), spec: key, id: result.id };
+        vscode.postMessage({ type: "pivotRun", id: result.id, run: result.run, key: pivotAsked.key, spec: spec });
+        FOCUS.over(drawPivot);
+      });
+      actions.append(run);
+    }
+    if (served) {
+      const back = el("button", "", "Use held rows");
+      back.title = "The pivot of the rows held here again";
+      back.addEventListener("click", function () {
+        serverPivot = null;
+        FOCUS.over(drawPivot);
+      });
+      actions.append(back);
+    }
+    controls.append(actions);
     FOCUS.each(controls, "pivot");
     pivotView.append(controls);
-    let note = "Over the " + rows.length.toLocaleString("en-US") + " row" + (rows.length === 1 ? "" : "s") + " shown";
-    if (grid.total > rowCount(grid)) {
-      note += " of the result's " + grid.total.toLocaleString("en-US");
+    let note;
+    if (served && served.grid) {
+      note = "Computed on " + served.process + " over the whole result";
+    } else {
+      note = "Over the " + rows.length.toLocaleString("en-US") + " row" + (rows.length === 1 ? "" : "s") + " shown";
+      if (grid.total > rowCount(grid)) {
+        note += " of the result's " + grid.total.toLocaleString("en-US");
+      }
     }
-    const drawn = Math.min(p.rows.length, PIVOT_ROWS);
-    if (drawn < p.rows.length) {
-      note += ". The first " + drawn.toLocaleString("en-US") + " of its " + p.rows.length.toLocaleString("en-US") + " rows are drawn; Copy Pivot copies them all";
+    const order = table.error ? [] : pivotFeature("sort") ? PV.pivotOrder(table, spec.sort) : table.rows.map(function (_, i) { return i; });
+    const drawn = Math.min(order.length, PIVOT_ROWS);
+    if (drawn < order.length) {
+      note += ". The first " + drawn.toLocaleString("en-US") + " of its " + order.length.toLocaleString("en-US") + " rows are drawn; Copy Pivot copies them all";
     }
-    pivotView.append(el("p", "note", note + "." + (p.note ? " " + p.note : "")));
+    note += ".";
+    [table.error, table.note, served && served.error ? "Run on process: " + served.error : "", asked ? "Running on " + result.process + "..." : ""].forEach(function (t) {
+      if (t) {
+        note += " " + t;
+      }
+    });
+    pivotView.append(el("p", "note", note));
+    if (query && query.query) {
+      const shown = el("details", "pivot-query");
+      shown.open = state.pivotQuery === true;
+      shown.addEventListener("toggle", function () {
+        state.pivotQuery = shown.open;
+        save();
+      });
+      shown.append(el("summary", "", "q"), el("pre", "", query.query));
+      pivotView.append(shown);
+    }
+    if (table.error) {
+      rendered({ pivot: { rows: 0, columns: head, first: [], note: table.error } });
+      return;
+    }
+    const drill = pivotFeature("drilldown") && !served;
     const scroll = el("div", "scroller");
-    const table = el("table", "pivot");
+    const t = el("table", "pivot");
     const tr = el("tr");
-    head.forEach(function (h, i) { tr.append(el("th", i === 0 ? "key" : "num", h)); });
+    head.forEach(function (h, i) {
+      const th = el("th", i < table.keys.length ? "key" : "num", h);
+      if (pivotFeature("sort")) {
+        const on = spec.sort && spec.sort.column === i;
+        th.tabIndex = 0;
+        th.title = "Sort by " + h;
+        th.setAttribute("aria-sort", on ? (spec.sort.descending ? "descending" : "ascending") : "none");
+        const sortBy = function () {
+          spec.sort = on && !spec.sort.descending ? { column: i, descending: true } : on ? null : { column: i, descending: false };
+          change();
+        };
+        th.addEventListener("click", sortBy);
+        th.addEventListener("keydown", function (e) {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            sortBy();
+          }
+        });
+        FOCUS.name(th, "pivot head " + i);
+      }
+      tr.append(th);
+    });
     const thead = el("thead");
     thead.append(tr);
     const tbody = el("tbody");
-    p.rows.slice(0, drawn).forEach(function (k, i) {
+    const cell = function (line, text, i, j) {
+      const td = el("td", "num", text);
+      if (drill) {
+        td.className = "num drill";
+        td.title = "Show the rows behind this cell in the grid";
+        td.addEventListener("click", function () { drillTo(grid, spec, table, i, j); });
+      }
+      line.append(td);
+    };
+    order.slice(0, drawn).forEach(function (i) {
       const line = el("tr");
-      const key = el("td", "key", k);
-      key.title = k;
-      line.append(key);
-      p.cells[i].forEach(function (v) { line.append(el("td", "num", v)); });
+      table.rows[i].forEach(function (k) {
+        const td = el("td", "key", k);
+        td.title = k;
+        line.append(td);
+      });
+      table.cells[i].forEach(function (v, j) { cell(line, v, i, j); });
       tbody.append(line);
     });
-    table.append(thead, tbody);
-    scroll.append(table);
+    if (table.total) {
+      const line = el("tr", "total");
+      table.keys.forEach(function (_, k) { line.append(el("td", "key", k === 0 ? "Total" : "")); });
+      table.total.forEach(function (v, j) { cell(line, v, -1, j); });
+      tbody.append(line);
+    }
+    t.append(thead, tbody);
+    scroll.append(t);
     pivotView.append(scroll);
-    rendered({ pivot: Object.assign({ rows: p.rows.length, columns: head, first: p.rows.length ? [p.rows[0]].concat(p.cells[0]) : [], note: p.note }, drawn < p.rows.length ? { drawn: drawn } : {}) });
+    const first = order.length ? table.rows[order[0]].concat(table.cells[order[0]]) : [];
+    rendered({
+      pivot: Object.assign(
+        { rows: table.rows.length, columns: head, first: first, note: table.note },
+        drawn < order.length ? { drawn: drawn } : {},
+        table.total ? { total: table.total } : {},
+        served && served.grid ? { server: served.process } : {},
+        query && query.query ? { query: query.query } : {},
+      ),
+    });
   }
 
   // --- chart
@@ -2335,10 +2518,22 @@
 
   /// What is kept of a result's page when another is chosen from the tabs.
   /// Its chart kind, bins and Compare too, so it is drawn as it was (#1638).
-  const PER_RESULT = ["view", "sort", "filters", "columns", "top", "open", "names", "pivot", "y2", "colours", "mapSize", "mapColour", "zoom", "kind", "usual", "bins", "compare"];
+  const PER_RESULT = ["view", "sort", "filters", "columns", "top", "open", "names", "pivot", "drill", "y2", "colours", "mapSize", "mapColour", "zoom", "kind", "usual", "bins", "compare"];
 
   window.addEventListener("message", function (event) {
     const m = event.data;
+    if (m && m.type === "pivotResult") {
+      // The process's answer to Run on process, for the spec it was asked
+      // for; one not waited for any more is dropped.
+      if (pivotAsked && m.key === pivotAsked.key && result && m.id === result.id) {
+        serverPivot = { id: m.id, run: result.run, spec: pivotAsked.spec, process: result.process, grid: m.grid || null, error: m.error || "" };
+        pivotAsked = null;
+        if (state.view === "pivot") {
+          FOCUS.over(drawPivot);
+        }
+      }
+      return;
+    }
     if (!m || m.type !== "result") {
       return;
     }
@@ -2364,6 +2559,7 @@
           state.filters = [];
           state.columns = null;
         }
+        state.drill = null;
         if (names !== state.names) {
           state.pivot = null;
           state.y2 = -1;
@@ -2416,9 +2612,20 @@
         state.columns = picked.length === 0 && state.columns.length > 0 ? null : picked;
       }
       const p = state.pivot;
-      state.pivot = p && at(p.row) >= 0 && (p.column < 0 || at(p.column) >= 0) && (p.value < 0 || at(p.value) >= 0)
-        ? Object.assign({}, p, { row: at(p.row), column: at(p.column), value: at(p.value) })
-        : null;
+      if (p && Array.isArray(p.rows)) {
+        // A group or a value whose column is gone: the pivot starts again.
+        const moved = function (g) { return g && at(g.column) >= 0 ? { column: at(g.column), bucket: g.bucket } : null; };
+        const groups = p.rows.map(moved);
+        const values = (p.values || []).map(function (v) { return { agg: v.agg, column: v.column < 0 ? -1 : at(v.column) }; });
+        state.pivot = groups.every(Boolean) && (!p.pivot || moved(p.pivot)) && values.every(function (v, i) { return v.column >= 0 || p.values[i].column < 0; })
+          ? Object.assign({}, p, { rows: groups, pivot: p.pivot ? moved(p.pivot) : null, values: values })
+          : null;
+      } else {
+        state.pivot = p && at(p.row) >= 0 && (p.column < 0 || at(p.column) >= 0) && (p.value < 0 || at(p.value) >= 0)
+          ? Object.assign({}, p, { row: at(p.row), column: at(p.column), value: at(p.value) })
+          : null;
+      }
+      state.drill = null;
       state.y2 = at(state.y2);
       state.mapSize = at(state.mapSize);
       state.mapColour = at(state.mapColour);
