@@ -1188,3 +1188,38 @@ test("Load more on a connection opened again says the result is held no more, no
   );
   assert.deepStrictEqual(a.sent.at(-1).slice(1), ["token", 100, 100]);
 });
+
+// Run on process (#3173) sends the pivot's q as paging holds a result: only
+// on the connected process, never on one tagged prod, never in direct
+// evaluation.
+test("Run on process sends the pivot's q to the connected process, and nothing to another one (#3173)", async (t) => {
+  const a = await fakeQ(() => ({ ok: true, type: -7, text: ["2"] }));
+  t.after(() => a.close());
+  const { live } = await setUp(t, [proc("a", a.port), proc("b", a.port)]);
+  assert.strictEqual(await live.connectTo("a"), true);
+  const sent = a.sent.length;
+  assert.strictEqual((await live.runPivot("a", "til 3")).ok, true);
+  assert.strictEqual(a.sent.length, sent + 1);
+  assert.match(await live.runPivot("b", "til 3"), /b is not the connected process now/);
+  assert.strictEqual(a.sent.length, sent + 1);
+});
+
+test("Run on process sends nothing to a process tagged prod (#3173)", async (t) => {
+  const a = await fakeQ(() => ({ ok: true, type: -7, text: ["2"] }));
+  t.after(() => a.close());
+  const { live } = await setUp(t, [proc("p", a.port, { tags: ["prod"] })]);
+  assert.strictEqual(await live.connectTo("p"), true);
+  const sent = a.sent.length;
+  assert.match(await live.runPivot("p", "til 3"), /p is a production process \(tagged prod\), where Run on process never runs/);
+  assert.strictEqual(a.sent.length, sent);
+});
+
+test("Run on process sends nothing in direct evaluation (#3173)", async (t) => {
+  const a = await fakeQ(() => 1);
+  t.after(() => a.close());
+  const { live } = await setUp(t, [proc("a", a.port)], { "query.unwrapped": true });
+  assert.strictEqual(await live.connectTo("a"), true);
+  const sent = a.sent.length;
+  assert.match(await live.runPivot("a", "til 3"), /evaluated directly/);
+  assert.strictEqual(a.sent.length, sent);
+});

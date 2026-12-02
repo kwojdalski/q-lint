@@ -311,7 +311,7 @@ test("the licence warning: from what a probe kept, once a day, not after the lic
   const today = new Date(2026, 10, 21);
   assert.strictEqual(await interpreters.warnFromKept(today), undefined, "never probed: nothing is said, nothing started");
   const said = await stub.commands.get(I.INTERPRETER_COMMANDS.checkLicence)();
-  assert.match(said, new RegExp(`${q.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")} expires on 2026\\.12\\.01`));
+  assert.match(said, new RegExp(`${q.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")} (?:expires|expired) on 2026\\.12\\.01`)); // the command reads the real clock
   const kept = context.globalState.get("q-lint.interpreter.probes")[q];
   assert.strictEqual(kept.expiry, "2026.12.01");
   assert.strictEqual(kept.licence.file, path.join(home, "q", "k4.lic"));
@@ -432,7 +432,7 @@ test("in a multi-root workspace a folder's relative qBinary is found in that fol
   changeEditor("q");
   vscode.window.activeTextEditor = { document: { languageId: "q", uri: vscode.Uri.file(path.join(home, "B", "x.q")) } };
   const said = await stub.commands.get(I.INTERPRETER_COMMANDS.checkLicence)();
-  assert.match(said ?? stub.messages.at(-1)[1], new RegExp(`${path.join(home, "B", "bin", "q").replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")} expires on 2026\\.12\\.01`));
+  assert.match(said ?? stub.messages.at(-1)[1], new RegExp(`${path.join(home, "B", "bin", "q").replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")} (?:expires|expired) on 2026\\.12\\.01`)); // the command reads the real clock
   assert.strictEqual(interpreters.status(), "$(terminal) q 4.1 2024.01.01");
 });
 

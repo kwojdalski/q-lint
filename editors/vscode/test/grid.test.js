@@ -602,11 +602,14 @@ test("CSV writes a numeric or temporal column's cells as they are: q's -0w and -
   assert.strictEqual(toCsv(shownGrid(big)), 'pnl_NUM\n"-1,234,567"\n"1,234,567"\n');
   // Copy Pivot: a numeric column's values as row or column names, and the
   // aggregates, as they are; a symbol's behind a '.
-  const sums = { rows: ["-0w", "1"], columns: ["sum"], cells: [["-0w"], ["-1e-7"]] };
-  assert.strictEqual(panel.pivotCsv(grid, { row: 0, column: -1, value: 1, agg: "sum" }, sums), "f,sum\n-0w,-0w\n1,-1e-7\n");
-  const cross = { rows: ["-0w", "=1"], columns: ["-00:01", "00:01"], cells: [["-0W", ""], ["", "0W"]] };
+  const sums = { keys: ["f"], rows: [["-0w"], ["1"]], columns: ["sum_j"], cells: [["-0w"], ["-1e-7"]], total: null };
+  assert.strictEqual(panel.pivotCsv(grid, { row: 0, column: -1, value: 1, agg: "sum" }, sums), "f,sum_j\n-0w,-0w\n1,-1e-7\n");
+  const cross = { keys: ["s"], rows: [["-0w"], ["=1"]], columns: ["-00:01", "00:01"], cells: [["-0W", ""], ["", "0W"]], total: null };
   assert.strictEqual(panel.pivotCsv(grid, { row: 5, column: 3, value: 1, agg: "max" }, cross), "s,-00:01,00:01\n'-0w,-0W,\n'=1,,0W\n");
-  assert.strictEqual(panel.pivotCsv(grid, { row: 3, column: 5, value: 1, agg: "max" }, { rows: ["-00:01"], columns: ["-0w", "=1"], cells: [["-0W", ""]] }), "u,'-0w,'=1\n-00:01,-0W,\n");
+  assert.strictEqual(panel.pivotCsv(grid, { row: 3, column: 5, value: 1, agg: "max" }, { keys: ["u"], rows: [["-00:01"]], columns: ["-0w", "=1"], cells: [["-0W", ""]], total: null }), "u,'-0w,'=1\n-00:01,-0W,\n");
+  // The total row last, named Total; its total column's name is the page's.
+  const totals = { keys: ["s", "u"], rows: [["-0w", "-00:01"]], columns: ["-0w", "total"], cells: [["1", "2"]], total: ["-0W", "3"] };
+  assert.strictEqual(panel.pivotCsv(grid, { rows: [{ column: 5 }, { column: 3 }], pivot: { column: 0 }, values: [{ agg: "max", column: 1 }], totals: true }, totals), "s,u,-0w,total\n'-0w,-00:01,1,2\nTotal,,-0W,3\n");
 });
 
 test("Copy Pivot and Copy Matrix write each field as the grid's CSV does, a formula neutralised (#1389)", () => {

@@ -85,7 +85,7 @@ function loadPage(saved, globals = {}) {
   sandbox.self = sandbox;
   sandbox.window = { addEventListener: (type, f) => (windowListeners[type] ??= []).push(f) };
   vm.createContext(sandbox);
-  for (const file of ["chartspec.js", "gridlook.js", "worldoutline.js", "chartmore.js", "refocus.js", "result.js"]) {
+  for (const file of ["chartspec.js", "gridlook.js", "worldoutline.js", "chartmore.js", "refocus.js", "pivot.js", "result.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "media", file), "utf8"), sandbox, { filename: file });
   }
   page.body = body;
@@ -393,19 +393,20 @@ function symbols(id) {
   };
 }
 
-test("Pivot sums a numeric column by the first other one, and its controls change it (#925)", () => {
+test("Pivot counts the rows and sums a numeric column by the other one, with totals, and its controls change it (#925, #3173)", () => {
   const page = loadPage(undefined);
   page.send({ ...symbols("s.1"), control: { key: "k.1", action: "view", view: "pivot" } });
   const pivot = lastRendered(page).rendered.pivot;
-  assert.deepStrictEqual(pivot, { rows: 2, columns: ["s", "sum"], first: ["a", "6"] });
-  // Its aggregation, from its select: the last of the four.
+  assert.deepStrictEqual(pivot, { rows: 2, columns: ["s", "count", "sum_n"], first: ["a", "2", "6"], total: ["4", "10"] });
+  // The second value's aggregation, from its select: rows, + row, columns,
+  // then each value's aggregation and column.
   const selects = page.body.all((e) => e.tagName === "SELECT");
-  const as = selects[3];
-  as.value = "count";
+  const as = selects[5];
+  as.value = "max";
   as.fire("change");
-  assert.deepStrictEqual(lastRendered(page).rendered.pivot.first, ["a", "2"]);
+  assert.deepStrictEqual(lastRendered(page).rendered.pivot.first, ["a", "2", "4"]);
   button(page, "Copy Pivot").fire("click");
-  assert.deepStrictEqual(page.posted.at(-1), { type: "copyText", id: "s.1", text: "s,count\na,2\nb,2\n" });
+  assert.deepStrictEqual(page.posted.at(-1), { type: "copyText", id: "s.1", text: "s,count,max_n\na,2,4\nb,2,3\nTotal,4,4\n" });
   // Turned off: no Pivot view, and a request for it shows the grid.
   page.send({ ...symbols("s.2"), features: { pivot: false }, control: { key: "k.2", action: "view", view: "pivot" } });
   assert.strictEqual(button(page, "Pivot"), undefined);
@@ -602,8 +603,9 @@ test("Pivot draws at most PIVOT_ROWS rows and says how many it has; Copy Pivot c
   assert.strictEqual(pivot.rows, rows);
   assert.strictEqual(pivot.drawn, PIVOT_ROWS);
   const lines = page.body.all((e) => e.tagName === "TR" && e.parent?.parent?.className === "pivot");
-  assert.strictEqual(lines.length, PIVOT_ROWS + 1);
+  // The header, the rows drawn and the total row.
+  assert.strictEqual(lines.length, PIVOT_ROWS + 2);
   assert.ok(page.body.all((e) => e.className === "note" && /The first 2,000 of its 50,000 rows are drawn; Copy Pivot copies them all\./.test(e.textContent)).length === 1);
   button(page, "Copy Pivot").fire("click");
-  assert.strictEqual(page.posted.at(-1).text.split("\n").length, rows + 2);
+  assert.strictEqual(page.posted.at(-1).text.split("\n").length, rows + 3);
 });

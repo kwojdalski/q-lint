@@ -802,6 +802,7 @@ export class Live {
     this.runFileWith = (extra, document) => terminals.runFile(extra, document);
     this.modes = new QueryModes(context);
     this.modes.setPager((label, offset, count, token) => this.pageHeld(label, offset, count, token));
+    this.modes.setPivotRunner((label, code) => this.runPivot(label, code));
     // A drill-down from a gateway's result goes to the servers it came from (#2437).
     this.modes.setRunner((code, label, from) => this.runOnProcess(code, label, { serverTypes: gatewayParts(from)?.types }));
     this.controls = new QueryControls(context, {
@@ -4299,6 +4300,39 @@ export class Live {
     // hold: one opened again holds none of the last one's (#3037).
     const read = readPage(await page);
     return read === "held" ? "it no longer holds this result: it restarted, the connection to it was opened again, or a later result replaced it. Run the query again to see the rest" : read;
+  }
+
+  /// The pivot's q (#3173) on the process `label`, for Run on process: its
+  /// answer, or why it was not sent. As paging's rules (`pageHeld`, and the
+  /// hold `run` asks for): only on the connected process, never on one
+  /// tagged prod or guarded by the read-only guard, never in direct
+  /// evaluation or through a gateway's plain call - and as a background
+  /// read, which a query sent meanwhile waits for.
+  private async runPivot(label: string, code: string): Promise<GridAnswer | string> {
+    const connection = this.connection;
+    const process = this.active;
+    if (connection === undefined || process === undefined || this.activeLabel() !== label) {
+      return `${label} is not the connected process now; connect to it, then run the pivot again`;
+    }
+    if (isProduction(process)) {
+      return `${label} is a production process (tagged ${process.tags.join(", ")}), where Run on process never runs`;
+    }
+    if (guardedBy(process, this.setting(readGuard)).length > 0) {
+      return `${label} is guarded by the read-only guard, where Run on process never runs`;
+    }
+    if (connection.isDirect || this.plainGatewayCall(process, code)) {
+      return `${label} is evaluated directly, and the pivot's q needs q-lint's lambda; turn direct evaluation off, then run it again`;
+    }
+    while (this.borrowed !== undefined) {
+      await this.borrowed;
+    }
+    if (this.connection !== connection || this.activeLabel() !== label) {
+      return `${label} is not the connected process now; connect to it, then run the pivot again`;
+    }
+    const configuration = workspace.getConfiguration("q-lint");
+    const { consoleSize, gridLimit } = readLive((key, fallback) => configuration.get(key, fallback));
+    const answer = this.borrow((free) => free.queryGrid(statements(code), consoleSize, gridLimit), "the pivot's query");
+    return answer ?? "a query is running on it; run the pivot again once it ends";
   }
 
   /// The saved query `from` was renamed `to`, or deleted: the results it

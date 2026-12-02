@@ -441,3 +441,58 @@ table.corr-pairs {
 .corr-view h4 {
   margin: 12px 8px 4px;
 }
+
+/* The pivot's controls (#3173): each part's label, items and actions. */
+.pivot-part,
+.pivot-item,
+.pivot-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.pivot-part {
+  gap: 6px;
+}
+
+.pivot-label {
+  font-weight: 600;
+}
+
+.pivot-item {
+  padding: 1px 4px;
+  border: 1px solid var(--vscode-panel-border, transparent);
+  border-radius: 3px;
+}
+
+details.pivot-query {
+  padding: 0 8px 6px;
+}
+
+details.pivot-query pre {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  max-height: 12em;
+  overflow: auto;
+  font-family: var(--vscode-editor-font-family, monospace);
+  background: var(--vscode-textCodeBlock-background, transparent);
+  white-space: pre;
+}
+
+table.pivot thead th[tabindex] {
+  cursor: pointer;
+}
+
+table.pivot td.drill {
+  cursor: pointer;
+}
+
+table.pivot td.drill:hover {
+  text-decoration: underline;
+}
+
+table.pivot tr.total td {
+  font-weight: 600;
+  border-top: 1px solid var(--vscode-panel-border, currentColor);
+}

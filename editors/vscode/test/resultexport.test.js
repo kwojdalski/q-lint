@@ -562,26 +562,28 @@ const grid = (columns, cells, values, rank) => ({
 test("a pivot's sum, avg, min and max take an infinity as q's do, not as a null (#3077)", () => {
   const by = (type, cells, values, agg) => page.pivot(grid([["s", 11], ["v", type]], [cells.map((_, i) => "aabbcdd"[i]), cells], [null, values], [cells.map((_, i) => "aabbcdd".charCodeAt(i) - 97), null]), cells.map((_, i) => i), { row: 0, column: -1, value: 1, agg }).cells.map((c) => c[0]);
   // q: select agg v by s from ([] s:`a`a`b`b`c`d`d; v:1 0w 3 -0w 0n 0w -0w)
+  // A group of nulls only is q's too (#3173): a sum of 0, a min of 0w, a
+  // max of -0w and a null avg.
   const f = [["1", "0w", "3", "-0w", "", "0w", "-0w"], [1, null, 3, null, null, null, null]];
-  assert.deepStrictEqual(by(9, ...f, "sum"), ["0w", "-0w", "", ""]);
+  assert.deepStrictEqual(by(9, ...f, "sum"), ["0w", "-0w", "0", ""]);
   assert.deepStrictEqual(by(9, ...f, "avg"), ["0w", "-0w", "", ""]);
-  assert.deepStrictEqual(by(9, ...f, "min"), ["1", "-0w", "", "-0w"]);
-  assert.deepStrictEqual(by(9, ...f, "max"), ["0w", "3", "", "0w"]);
+  assert.deepStrictEqual(by(9, ...f, "min"), ["1", "-0w", "0w", "-0w"]);
+  assert.deepStrictEqual(by(9, ...f, "max"), ["0w", "3", "-0w", "0w"]);
   assert.deepStrictEqual(by(9, ...f, "count"), ["2", "2", "0", "2"]);
   // A long's infinity is its largest value: 1+0W is 0N, a null.
   const j = [["1", "0W", "3", "-0W", ""], [1, null, 3, null, null]];
-  assert.deepStrictEqual(by(7, ...j, "sum"), ["", "-9223372036854775804", ""]);
-  assert.deepStrictEqual(by(7, ...j, "min"), ["1", "-0W", ""]);
-  assert.deepStrictEqual(by(7, ...j, "max"), ["0W", "3", ""]);
+  assert.deepStrictEqual(by(7, ...j, "sum"), ["", "-9223372036854775804", "0"]);
+  assert.deepStrictEqual(by(7, ...j, "min"), ["1", "-0W", "0W"]);
+  assert.deepStrictEqual(by(7, ...j, "max"), ["0W", "3", "-0W"]);
   assert.deepStrictEqual(by(7, ...j, "avg").map(Number), [0, -4611686018427387902, 0]);
   assert.strictEqual(by(7, ...j, "avg")[0], "");
   // An int's sum is an int, its avg a float of the values.
-  assert.deepStrictEqual(by(6, ...j, "sum"), ["", "-2147483644", ""]);
+  assert.deepStrictEqual(by(6, ...j, "sum"), ["", "-2147483644", "0"]);
   assert.deepStrictEqual(by(6, ...j, "avg"), ["1073741824", "-1073741822", ""]);
-  assert.deepStrictEqual(by(6, ...j, "max"), ["0W", "3", ""]);
+  assert.deepStrictEqual(by(6, ...j, "max"), ["0W", "3", "-0W"]);
   // A short's sum is an int: 1+0Wh is 32768i.
-  assert.deepStrictEqual(by(5, ...j, "sum"), ["32768", "-32764", ""]);
-  assert.deepStrictEqual(by(5, ...j, "min"), ["1", "-0W", ""]);
+  assert.deepStrictEqual(by(5, ...j, "sum"), ["32768", "-32764", "0"]);
+  assert.deepStrictEqual(by(5, ...j, "min"), ["1", "-0W", "0W"]);
 });
 
 test("a pivot groups by two columns in q's order and aggregates a third", () => {
@@ -592,14 +594,18 @@ test("a pivot groups by two columns in q's order and aggregates a third", () => 
     [[1, 0, 1, 0, 2], [0, 1, 1, 0, 0], [1, 2, 3, 0, 0]],
   );
   const rows = [0, 1, 2, 3, 4];
+  // A cell with no rows is blank, as q's pivot leaves it null; a group of
+  // nulls only sums to 0, as q's sum does.
   const sum = page.pivot(g, rows, { row: 0, column: 1, value: 2, agg: "sum" });
-  assert.deepStrictEqual(sum, { rows: ["a", "b", "c"], columns: ["buy", "sell"], cells: [["", "20"], ["10", "30"], ["5", ""]] });
+  assert.deepStrictEqual([sum.keys, sum.rows, sum.columns, sum.cells], [["sym"], [["a"], ["b"], ["c"]], ["buy", "sell"], [["0", "20"], ["10", "30"], ["5", ""]]]);
   assert.deepStrictEqual(page.pivot(g, rows, { row: 0, column: -1, value: 2, agg: "count" }).cells, [["1"], ["2"], ["1"]]);
   assert.deepStrictEqual(page.pivot(g, rows, { row: 0, column: -1, value: -1, agg: "count" }).cells, [["2"], ["2"], ["1"]]);
   assert.deepStrictEqual(page.pivot(g, rows, { row: 1, column: -1, value: 2, agg: "avg" }).cells, [["7.5"], ["25"]]);
-  assert.match(page.pivot(g, rows, { row: 0, column: -1, value: 1, agg: "max" }).note, /numeric column/);
+  assert.match(page.pivot(g, rows, { row: 0, column: -1, value: 1, agg: "max" }).error, /numeric column/);
   assert.match(page.pivot(g, rows, { row: 1, column: 0, value: 2, agg: "min" }, 2).note, /first 2 of 3 values of sym/);
-  assert.deepStrictEqual(page.defaultPivot(g), { row: 0, column: -1, value: 2, agg: "sum" });
+  // It starts by the column of fewest values, counting the rows and summing
+  // the first numeric column, with totals.
+  assert.deepStrictEqual(page.defaultPivot(g), { rows: [{ column: 1, bucket: "" }], pivot: null, values: [{ agg: "count", column: -1 }, { agg: "sum", column: 2 }], totals: true, sort: null });
 });
 
 test("a pivot's min, max and sum of longs past 2^53 are q's, digit for digit (#2451)", () => {
@@ -612,11 +618,11 @@ test("a pivot's min, max and sum of longs past 2^53 are q's, digit for digit (#2
 });
 
 test("a pivot keeps apart floats the grid rounds alike, as q's by does (#2078)", () => {
-  const g = grid([["px", 9], ["qty", 7]], [["1.00", "1.00", "1.00", "1.00"], ["10", "20", "30", "40"]], [[1.001, 1.002, 1.003, 1.002], [10, 20, 30, 40]], [[0, 1, 2, 1], [0, 1, 2, 3]]);
+  const g = grid([["px", 9], ["qty", 7], ["s", 11]], [["1.00", "1.00", "1.00", "1.00"], ["10", "20", "30", "40"], ["a", "a", "a", "a"]], [[1.001, 1.002, 1.003, 1.002], [10, 20, 30, 40], null], [[0, 1, 2, 1], [0, 1, 2, 3], [0, 0, 0, 0]]);
   const p = page.pivot(g, [0, 1, 2, 3], { row: 0, column: -1, value: 1, agg: "sum" });
-  assert.deepStrictEqual(p, { rows: ["1.00", "1.00", "1.00"], columns: ["sum"], cells: [["10"], ["60"], ["30"]] });
+  assert.deepStrictEqual([p.rows, p.columns, p.cells], [[["1.00"], ["1.00"], ["1.00"]], ["sum_qty"], [["10"], ["60"], ["30"]]]);
   // As columns too, in q's order.
-  const across = page.pivot(g, [3, 2, 0], { row: -1, column: 0, value: 1, agg: "sum" });
+  const across = page.pivot(g, [3, 2, 0], { row: 2, column: 0, value: 1, agg: "sum" });
   assert.deepStrictEqual([across.columns, across.cells], [["1.00", "1.00", "1.00"], [["10", "40", "30"]]]);
 });
 

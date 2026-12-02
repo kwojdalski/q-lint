@@ -914,3 +914,74 @@ test("a result tab's label is cut by characters, never through an emoji (#1650)"
   assert.strictEqual(label, "a".repeat(56) + "\u{1f600}...");
   assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])/.test(label));
 });
+
+// --- the pivot's parts and Run on process (#3173)
+
+test("the pivot's parts are sent to the page, each by its setting, Run on process off by default (#3173)", () => {
+  const fake = fakeVscode();
+  const modes = loadModes(fake);
+  modes.show(result([1, 2]), live());
+  const page = fake.pages[0];
+  assert.deepStrictEqual(page.posted.at(-1).pivotFeatures, { buckets: true, totals: true, drilldown: true, sort: true, query: true, server: false, wrappable: true });
+  // Each turned off, and Run on process on, without a reload.
+  for (const f of ["buckets", "totals", "drilldown", "sort", "query"]) {
+    fake.config[`results.pivot.${f}.enable`] = false;
+  }
+  fake.config["results.pivot.server.enable"] = true;
+  for (const f of fake.listeners.config) {
+    f({ affectsConfiguration: (k) => k === "q-lint.results" || k === "q-lint" });
+  }
+  assert.deepStrictEqual(page.posted.at(-1).pivotFeatures, { buckets: false, totals: false, drilldown: false, sort: false, query: false, server: true, wrappable: true });
+});
+
+test("only a query of one statement is wrapped by the pivot's q (#3173)", () => {
+  loadModes(fakeVscode());
+  const { pivotWrappable } = require("../out/resultpanel.js");
+  assert.strictEqual(pivotWrappable("select from trade"), true);
+  assert.strictEqual(pivotWrappable("select from trade\n  where sym=`a / a comment"), true);
+  assert.strictEqual(pivotWrappable("a:1\nselect from trade"), false);
+  assert.strictEqual(pivotWrappable("\\l data.q"), false);
+  assert.strictEqual(pivotWrappable(""), false);
+});
+
+test("Run on process: nothing is sent while it is off or for a query it cannot wrap; on, the extension's q is, and the answer goes back (#3173)", async () => {
+  const fake = fakeVscode();
+  const modes = loadModes(fake);
+  const sent = [];
+  let answer = "dev is a production process (tagged prod), where Run on process never runs";
+  modes.setPivotRunner(async (process, code) => {
+    sent.push([process, code]);
+    return answer;
+  });
+  modes.show(result([1, 2, 2]), live());
+  const page = fake.pages[0];
+  const id = page.posted.at(-1).id;
+  const spec = { rows: [{ column: 0, bucket: "" }], pivot: null, values: [{ agg: "count", column: -1 }], totals: false, sort: null };
+  const run = async (key) => {
+    page.receive({ type: "pivotRun", id, key, spec });
+    await new Promise((r) => setImmediate(r));
+    return page.posted.filter((m) => m.type === "pivotResult").at(-1);
+  };
+  assert.match((await run("k1")).error, /turned off: turn it on with the setting q-lint\.results\.pivot\.server\.enable/);
+  assert.deepStrictEqual(sent, []);
+  fake.config["results.pivot.server.enable"] = true;
+  // Refused where it runs: the reason goes back.
+  assert.deepStrictEqual(await run("k2"), { type: "pivotResult", id, key: "k2", error: answer });
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(sent[0][0], "p");
+  assert.strictEqual(sent[0][1], ["{[t]", " t:0!t;", " g:(enlist`g0)!enlist `c;", " a:(enlist`a0)!enlist (count;`i);", " x:0!?[t;();g;a];", " `c`count xcol x}[(", " t", " )]"].join("\n"));
+  // Answered: the table, as a grid.
+  answer = { ok: true, type: 98, text: [], grid: { count: 2, keys: 0, names: ["c", "count"], types: [7, 7], cells: [["1", "2"], ["1", "2"]], raw: [[1, 2], [1, 2]], rank: [[0, 1], [0, 1]] } };
+  const ok = await run("k3");
+  assert.deepStrictEqual([ok.key, ok.grid.columns.map((c) => c.name), ok.grid.cells], ["k3", ["c", "count"], [["1", "2"], ["1", "2"]]]);
+  answer = { ok: false, error: "type", trace: "" };
+  assert.strictEqual((await run("k4")).error, "type");
+  // A result of two statements: refused here, nothing sent.
+  modes.show({ ...result([1]), code: "a:1\nselect from t" }, live());
+  const two = page.posted.at(-1);
+  assert.strictEqual(two.pivotFeatures.wrappable, false);
+  page.receive({ type: "pivotRun", id: two.id, key: "k5", spec });
+  await new Promise((r) => setImmediate(r));
+  assert.match(page.posted.filter((m) => m.type === "pivotResult").at(-1).error, /not one statement/);
+  assert.strictEqual(sent.length, 3);
+});

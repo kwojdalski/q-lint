@@ -114,6 +114,12 @@ nothing.
 | `q-lint.results.export.enable` | `true` | Offer **Export as...**, **Export Results As...** and **Copy Results As...**: Excel, Parquet, JSON, Markdown, q and HTML. CSV is always offered. | - |
 | `q-lint.results.paging.enable` | `false` | Hold a result cut at `gridLimit` on the process as `.qlint.held`, and fetch more of it as the grid scrolls. Never on a production process. | - |
 | `q-lint.results.pivot.enable` | `true` | Offer the **Pivot** view and **Show Result as Pivot**. | - |
+| `q-lint.results.pivot.buckets.enable` | `true` | Group a pivot's time column by a bucket, floored as `xbar` floors. | - |
+| `q-lint.results.pivot.totals.enable` | `true` | Offer a pivot's **Totals**: a total row and column, each the aggregate of its rows. | - |
+| `q-lint.results.pivot.drilldown.enable` | `true` | A pivot cell clicked shows its rows in the Grid view. | - |
+| `q-lint.results.pivot.sort.enable` | `true` | Sort a pivot by a key or a value from its header. | - |
+| `q-lint.results.pivot.query.enable` | `true` | Show the q that computes a pivot on the process, and **Copy Query**. | - |
+| `q-lint.results.pivot.server.enable` | `false` | Offer **Run on process**: the pivot's q sent to the result's process, over the whole result. Never on a production or guarded process, nor in direct evaluation. | - |
 | `q-lint.results.charts.enable` | `true` | Offer area, step and candle charts, a right axis, **Save PNG**, **Save SVG** and **Save Result Chart as Image**. | - |
 | `q-lint.results.drilldown.enable` | `true` | Offer a grid cell's drill-down queries, on a double-click or **Drill Down from Cell**. | - |
 | `q-lint.results.drilldownTemplates` | `[]` | The drill-down queries: `label`, `query` with `{{value}}`, `{{column}}` and `{{row.name}}`, and the `columns` each is offered for. | - |
