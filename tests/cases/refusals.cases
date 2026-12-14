@@ -1556,6 +1556,54 @@ i:2000.01m
 j:1e
 k:x 0:`:f.csv
 
+=== QE010 profile: general | a word against a number, with digits after it (q 5: '1quote2)
+a:base~1quote2
+
+=== QE010 profile: general | letters and digits after an integer (q 5: '12ab2)
+a:12ab2
+
+=== QE010 profile: general | letters and a fraction after a float (q 5: '1.5ab2.5)
+a:1.5ab2.5
+
+=== QE010 profile: general | letters after an exponent, then digits (q 5: '1e5mod2)
+a:1e5mod2
+
+=== QE010 profile: general | letters after a date, then digits (q 5: '2000.01.01in2)
+a:2000.01.01in2
+
+=== QE010 profile: general | a date takes no exponent (q 5: '2000.01.01e2)
+a:2000.01.01e2
+
+=== QE010 profile: general | letters after a timespan's D, then digits (q 5: '1Di2, '1Dab2)
+a:1Di2
+
+=== QE010 profile: general | letters after a clock, then digits (q 5: '0D00:01ab2)
+a:0D00:01ab2
+
+=== QE010 profile: general | an I/O verb before a number that is none (q 5: parse "y 1:2ab" is '2ab)
+a:y 1:2ab
+
+=== QE010 profile: general | an e before a point ends the token, and 1abe is no number (q 5: '1ab)
+a:1abe.c
+
+=== QE010 profile: general | a hex literal with a non-hex letter and a point (q 5: '0x1fq.c)
+a:0x1fq.c
+
+=== clean profile: general | what q 5 reads past letters after a number: a string, a verb, a cut token, a date or a clock's fraction
+a:12abc
+b:1ab2c
+c:1ab.c
+d:12abc_d
+e:y 1:2i
+f:y 1:2e
+g:y 1:20:00
+h:1e.c
+i:0x1fe.c
+j:1ee.c
+k:2000.01.01mod
+l:2000.01.01xz
+m:12:00:00ab2
+
 === QE007 profile: general | a row-limited select with no from (q 5: parse "select[2] a" is 'from) (#489)
 t:([]a:1 2)
 r:select[2] a

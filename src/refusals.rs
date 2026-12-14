@@ -2806,13 +2806,26 @@ fn numbers(
     // So does a fraction's leading point, where no name or symbol is
     // against it: `.5j`, but not `x.5j` (#715).
     // A colon joins only a digit: before a name it is the I/O verb, and q 5
-    // parses `x 0:y 1` as `(0:;`x;(`y;1))` (#665).
-    let tokens: Vec<regex::Match> =
-        crate::boundary_captures(re!(r"\.?\d(?:e-|e\+\d|:\d|[0-9A-Za-z.])*"), unsym, code)
-            .into_iter()
-            .map(|c| c.get(0).unwrap())
-            .filter(|m| !command_argument(source, m.start()))
-            .collect();
+    // parses `x 0:y 1` as `(0:;`x;(`y;1))` (#665). A lone 0, 1 or 2 before
+    // a colon is that verb whatever follows: q 5 parses `y 1:2i` as
+    // `(1:;`y;2i)` and `y 1:20:00` as `(1:;`y;20:00)`, so the number starts
+    // after the colon.
+    // An `e` takes the character after it into the token as a pair, but not
+    // a point that no digit follows: there the token ends at the `e`, and
+    // q 5 reads `1e.c` as `1e` applied to `.c`, refuses `1abe.c` as `1abe`
+    // and parses `1ee.c` and `1ae.5c` as strings.
+    let tokens: Vec<regex::Match> = crate::captures_where(
+        re!(r"\.?\d(?:e-|e\+\d|e\.\d|e[0-9A-Za-z]|:\d|[0-9A-Za-df-z.])*e?"),
+        unsym,
+        |c| {
+            let m = c.get(0).unwrap();
+            crate::boundary(code, m.start()) && !re!(r"^[0-2]:").is_match(m.as_str())
+        },
+    )
+    .into_iter()
+    .map(|c| c.get(0).unwrap())
+    .filter(|m| !command_argument(source, m.start()))
+    .collect();
     let mut report = |at: usize, detail: String| {
         out.push(Finding::at(path, source, at, "QE010", detail));
     };
@@ -2945,7 +2958,7 @@ fn numbers(
                 Some(format!(
                     "`{text}`: a boolean vector is written with its digits before the `b`, as `101b`"
                 ))
-            } else if re!(r"^0x[0-9a-fA-F]*[g-zG-Z][0-9A-Za-z]*$").is_match(text) {
+            } else if re!(r"^0x[0-9a-fA-F]*[g-zG-Z][0-9A-Za-z.]*$").is_match(text) {
                 Some(format!(
                     "`{text}`: a byte literal is written with hex digits only"
                 ))
@@ -3121,7 +3134,12 @@ fn numbers(
                         "date"
                     }
                 ))
-            } else if re!(r"^\d(?:[0-9.:]*[0-9.])?(?:e[+-]?\d+)?[A-Za-z]{2,}$").is_match(text)
+            } else if re!(r"^\d(?:[0-9.:]*[0-9.])?(?:e[+-]?\d+|[DT][0-9:]*\d)?[A-Za-z]{2,}[0-9A-Za-z.]*$|^\d{4}\.\d\d\.\d\de\d").is_match(text)
+                && !date_run_on(text)
+                // A time to the second reads on into its fraction: q 5
+                // parses `12:00:00ab2` as 12:00:00.000 and `12:00:00ab2.5`
+                // as 12:00:00.500 (though not `12:00:00quote2`).
+                && !re!(r"\d\d:\d\d:\d\d[A-Za-z]+[0-9.]").is_match(text)
                 && !text.starts_with("0x")
                 // A timespan, timestamp or datetime with no clock is
                 // complete, and takes a type letter: q 5 parses `1Dp`, `0Dn`,
@@ -3131,7 +3149,9 @@ fn numbers(
                 // A word written against a number joins it, and no number
                 // ends in two letters (`0:str` is the operator `0:`): q 5 refuses `2mod 3`, `1 2in 3`,
                 // `til 2each`, `1.5like` and `2000.01.01in` with the token
-                // (#572).
+                // (#572). Nor does anything run on after them: q 5 refuses
+                // `base~1quote2`, `12ab2` and `1.5ab2.5` with the token, and a
+                // date takes no exponent: `2000.01.01e2` is refused too.
                 Some(format!(
                     "`{text}`: letters written against a number are part of it; put a blank \
                      between the number and the word"
@@ -3217,6 +3237,14 @@ fn numbers(
         }
         i = j + 1;
     }
+}
+
+/// Whether q reads `text` as a date or a datetime however it runs on: a
+/// date with a month, then a letter, then anything that ends in `d` or `z`.
+/// q 5 parses `2000.01.01mod` as 0Wd and `2000.01.01xz` as a null datetime,
+/// and refuses `2000.00.01ad`, `2000.01.01mo` and `2000.01.01ab2`.
+fn date_run_on(text: &str) -> bool {
+    re!(r"^\d{4}\.(?:0?[1-9]|1[0-2])\.\d\d?[A-Za-z][0-9A-Za-z.:]*[dz]$").is_match(text)
 }
 
 /// Whether a digit or a point follows a number's type letter, in the one
